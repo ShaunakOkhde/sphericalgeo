@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Spherical geometry simulator</title>
+<meta name="claude:search" content="Place points on a rotatable globe to make shapes, and see the number of vertices, edges and faces, counting the rest of the sphere as a face. Space-style theme.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{color-scheme:dark;box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0;overflow:hidden}
+body{--bg:#070b1a;--panel:#0d1430;--card:#141d40;--line:#2a376a;--ink:#eef1ff;--mute:#a3afd6;--accent:#6cc4ff;color:var(--ink);font:14px/1.5 system-ui,sans-serif;background:radial-gradient(1px 1px at 20% 30%,#fff,#0000) 0 0/170px 190px,radial-gradient(1px 1px at 70% 60%,#9bf,#0000) 0 0/110px 130px,var(--bg)}
+body.dark{--bg:#111214;--panel:#1a1c20;--card:#24272d;--line:#3a3e47;--ink:#f1f2f4;--mute:#a9adb6;background:var(--bg)}
+body.light{color-scheme:light;--bg:#b7c1d4;--panel:#e4e8f1;--card:#f4f6fa;--line:#8793ad;--ink:#0b1226;--mute:#35405c;--accent:#123e9c;background:var(--bg)}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:crosshair}
+aside{position:fixed;right:0;top:env(safe-area-inset-top,0px);bottom:env(safe-area-inset-bottom,0px);width:290px;overflow:auto;padding:18px;background:var(--panel);border-left:1px solid var(--line)}
+@media(max-width:700px){aside{top:auto;width:100%;max-height:40%;border-left:0;border-top:1px solid var(--line)}}
+h1{font-size:18px;margin:0 0 14px}
+.seg{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:4px;margin-bottom:8px;padding:4px;border:1px solid var(--line);border-radius:10px}
+button{font:600 13px system-ui,sans-serif;color:var(--ink);background:var(--card);border:1px solid transparent;border-radius:7px;padding:8px;cursor:pointer}
+button:hover{border-color:var(--accent)}
+button:focus-visible{outline:2px solid var(--accent)}
+button[aria-pressed=true]{background:var(--accent);color:var(--panel)}
+p{color:var(--mute);min-height:3em;margin:12px 0}
+#count{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:12px}
+#count div{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px;text-align:center;color:var(--mute)}
+#count b{display:block;font-size:28px;line-height:1.2;color:var(--ink)}
+#out div{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:8px}
+#out b{display:block;color:var(--c,var(--ink))}
+</style>
+</head>
+<body>
+<main>
+<section><canvas id="cv" aria-label="Rotatable sphere for making shapes"></canvas></section>
+<aside>
+<h1>Spherical geometry</h1>
+<div class="seg" aria-label="Theme"><button data-theme-pick="light">Light</button><button data-theme-pick="dark">Dark</button><button data-theme-pick="space">Space</button></div>
+<div class="seg"><button id="undo">Undo</button><button id="clear">Clear</button></div>
+<div class="seg"><button id="zo" aria-label="Zoom out">Zoom −</button><button id="zi" aria-label="Zoom in">Zoom +</button></div>
+<p id="hint"></p>
+<div id="count"></div>
+<div id="out"></div>
+</aside>
+</main>
+<script>
+const $=i=>document.getElementById(i),cv=$('cv'),g=cv.getContext('2d');
+let P=[],S=[],pend=[],hist=[],yaw=.5,pitch=.4,zoom=1,drag=null,W=0,H=0,cx=0,cy=0,R=0,msg='';
+const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2],
+cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]],
+norm=a=>{const l=Math.hypot(...a)||1;return a.map(v=>v/l)},
+ang=(a,b)=>Math.acos(Math.max(-1,Math.min(1,dot(a,b))));
+function view([x,y,z]){const c=Math.cos(yaw),s=Math.sin(yaw),p=Math.cos(pitch),q=Math.sin(pitch),X=c*x+s*z,Z=c*z-s*x;return[X,p*y-q*Z,q*y+p*Z]}
+function unview(x,y){const X=(x-cx)/R,Y=(cy-y)/R,d=X*X+Y*Y;if(d>1)return null;const Z=Math.sqrt(1-d),p=Math.cos(pitch),q=Math.sin(pitch),y0=p*Y+q*Z,z=p*Z-q*Y,c=Math.cos(yaw),s=Math.sin(yaw);return[c*X-s*z,y0,s*X+c*z]}
+const xy=v=>[cx+R*v[0],cy-R*v[1]];
+function arc(a,b,col,width){const t=ang(a,b),u=norm(b.map((v,i)=>v-dot(a,b)*a[i]));let last;
+ for(let i=0;i<=60;i++){const s=t*i/60,p=view(a.map((v,k)=>v*Math.cos(s)+u[k]*Math.sin(s)));
+  if(last){g.beginPath();g.moveTo(...xy(last));g.lineTo(...xy(p));g.strokeStyle=col;g.lineWidth=width;g.globalAlpha=p[2]<0?.25:1;g.stroke()}last=p}
+ g.globalAlpha=1}
+const tan=(a,b)=>norm(b.map((v,i)=>v-dot(a,b)*a[i])),deg=r=>(r*180/Math.PI).toFixed(1)+'°';
+const DOTS=Array.from({length:2600},(_,i)=>{const y=1-(i+.5)/1300,r=Math.sqrt(1-y*y),t=i*2.39996;return[r*Math.cos(t),y,r*Math.sin(t)]});
+// dotted fill, angles and area for one simple shape
+function face(ids,col){const v=ids.map(i=>P[i]),m=v.length,at_=i=>v[(i+m)%m],T=2*Math.PI;
+ let A=v.map((p,i)=>{const n=tan(p,at_(i+1)),q=tan(p,at_(i-1));return(Math.atan2(dot(cross(n,q),p),dot(n,q))+T)%T});
+ const flat=(m-2)*Math.PI;let sum=A.reduce((x,y)=>x+y);const flip=sum-flat>T;
+ if(flip){A=A.map(x=>T-x);sum=A.reduce((x,y)=>x+y)}
+ const E=sum-flat;if(E<.002)return'Too flat to enclose any area.';
+ g.fillStyle=col;g.globalAlpha=theme=='light'?.85:.55;
+ for(const q of DOTS){const p=view(q);if(p[2]<=0)continue;let w=0;for(let i=0;i<m;i++){const x=tan(q,v[i]),y=tan(q,at_(i+1));w+=Math.atan2(dot(cross(x,y),q),dot(x,y))}if(w*(flip?-1:1)>Math.PI)g.fillRect(...xy(p),2.2,2.2)}
+ g.globalAlpha=1;
+ return`Angles ${A.map(deg).join(', ')}<br>Sum ${deg(sum)}<br>Sides ${v.map((p,i)=>deg(ang(p,at_(i+1)))).join(', ')}<br>Area ${(E/T*50).toFixed(1)}% of the sphere`}
+// every edge once, even if two shapes share it
+function edgeList(){const m=new Map();S.forEach(s=>s.forEach((i,k)=>{const j=s[(k+1)%s.length];m.set([i,j].sort((x,y)=>x-y).join(),[i,j])}));return[...m.values()]}
+// crossings count as vertices; faces = E - V + connected pieces + 1
+function count(){const E=edgeList(),X=[],on=E.map(()=>new Set()),root={};
+ const find=k=>{root[k]??=k;return root[k]==k?k:root[k]=find(root[k])},join=(a,b)=>root[find(a)]=find(b);
+ const inside=(p,a,b,n)=>dot(cross(a,p),n)>1e-9&&dot(cross(p,b),n)>1e-9;
+ E.forEach(([a,b],i)=>E.forEach(([c,d],j)=>{if(j<=i||a==c||a==d||b==c||b==d)return;
+  const m=cross(P[a],P[b]),n=cross(P[c],P[d]),L=norm(cross(m,n));
+  for(const p of[L,L.map(v=>-v)])if(inside(p,P[a],P[b],m)&&inside(p,P[c],P[d],n)){let k=X.findIndex(q=>ang(p,q)<1e-6);if(k<0)k=X.push(p)-1;on[i].add('x'+k);on[j].add('x'+k)}}));
+ let edges=0;E.forEach(([a,b],i)=>{edges+=1+on[i].size;join(a,b);on[i].forEach(k=>join(a,k))});
+ const nodes=Object.keys(root),V=nodes.length,C=new Set(nodes.map(k=>String(find(k)))).size;
+ return{V,E:edges,F:edges-V+C+1,X}}
+const THEMES={space:{ball:'#0e1736',limb:'#2c3a68',grid:'#26386e',ink:'#fff'},
+dark:{ball:'#1e1e1e',limb:'#555',grid:'#3d3d3d',ink:'#fff'},
+light:{ball:'#e6ebf5',limb:'#1c2a52',grid:'#56658c',ink:'#0b1226'}};
+let theme='space';
+// latitude and longitude lines
+function ring(a,u,r,col,width){const w=cross(a,u);let last;
+ for(let i=0;i<=120;i++){const t=2*Math.PI*i/120,p=view(a.map((v,k)=>v*Math.cos(r)+Math.sin(r)*(u[k]*Math.cos(t)+w[k]*Math.sin(t))));
+  if(last){g.beginPath();g.moveTo(...xy(last));g.lineTo(...xy(p));g.strokeStyle=col;g.lineWidth=width;g.globalAlpha=p[2]<0?.25:1;g.stroke()}last=p}
+ g.globalAlpha=1}
+function grid(){for(let l=-60;l<=60;l+=30)ring([0,1,0],[1,0,0],(90-l)*Math.PI/180,THEMES[theme].grid,l?1:2);
+ for(let i=0;i<6;i++){const t=i*Math.PI/6;ring([Math.cos(t),0,Math.sin(t)],[0,1,0],Math.PI/2,THEMES[theme].grid,1)}}
+function draw(){
+ g.clearRect(0,0,W,H);g.beginPath();g.arc(cx,cy,R,0,7);g.fillStyle=THEMES[theme].ball;g.fill();g.strokeStyle=THEMES[theme].limb;g.lineWidth=1.5;g.stroke();grid();
+ const {V,E,F,X}=count();
+ const COL=theme=='light'?['#c2410c','#be185d','#6d28d9','#a16207','#0369a1']:['#ff9d5c','#ff5fa2','#b58cff','#ffd84d','#59d8ff'],crossed=X.length>0;let html='';
+ S.forEach((ids,n)=>{const col=COL[n%5],v=ids.map(i=>P[i]);
+  const info=crossed?'':face(ids,col);
+  v.forEach((p,i)=>{const q=v[(i+1)%v.length];arc(p,q,col+'33',9);arc(p,q,col,3)});
+  html+=`<div style="--c:${col}"><b>${crossed?'Outline':'Face'} ${n+1}: ${ids.map(label).join('')}</b>${ids.length} vertices, ${ids.length} edges<br>${info}</div>`});
+ html+=crossed?'<div>Edges cross, so the faces are the separate regions they cut out. The count above includes all of them.</div>':`<div><b>${S.length?'Face '+(S.length+1)+': rest of the sphere':'Face 1: the whole sphere'}</b></div>`;
+ $('out').innerHTML=html;
+ for(let i=1;i<pend.length;i++)arc(P[pend[i-1]],P[pend[i]],'#ff9d5c',3);
+ const dotAt=(p,r,col)=>{const v=view(p);g.globalAlpha=v[2]<0?.3:1;g.fillStyle=col;g.beginPath();g.arc(...xy(v),r,0,7);g.fill();g.globalAlpha=1};
+ X.forEach(p=>dotAt(p,4,'#ffd84d'));
+ P.forEach((p,i)=>{dotAt(p,pend.length&&i==pend[0]?8:5,pend.includes(i)?'#ff9d5c':THEMES[theme].ink);const v=view(p),[x,y]=xy(v);g.globalAlpha=v[2]<0?.3:1;g.fillStyle=THEMES[theme].ink;g.font='600 14px system-ui';g.fillText(label(i),x+9,y-9);g.globalAlpha=1});
+ $('count').innerHTML=`<div><b>${F}</b>faces</div><div><b>${V}</b>vertices</div><div><b>${E}</b>edges</div>`;
+ $('hint').textContent=msg||(pend.length>2?'Click your first point (the big one) to close the shape.':'Click to place points. Drag to rotate or to move a point.')}
+const label=i=>String.fromCharCode(65+i%26)+(i>25?Math.floor(i/26):'');
+const save=()=>hist.push(JSON.stringify([P,S,pend]));
+const at=e=>{const r=cv.getBoundingClientRect();return[e.clientX-r.left,e.clientY-r.top]};
+const hit=(x,y)=>P.findIndex(p=>{const v=view(p),q=xy(v);return v[2]>=0&&Math.hypot(q[0]-x,q[1]-y)<12});
+const opposite=(i,p)=>dot(P[i],p)<-.9999;
+cv.onpointerdown=e=>{const [x,y]=at(e);cv.setPointerCapture(e.pointerId);drag={x,y,sx:x,sy:y,i:hit(x,y),moved:false}};
+cv.onpointermove=e=>{if(!drag)return;const [x,y]=at(e);
+ if(!drag.moved&&Math.hypot(x-drag.sx,y-drag.sy)<5)return;
+ if(!drag.moved&&drag.i>=0)save();drag.moved=true;
+ if(drag.i>=0){const v=unview(x,y);if(v)P[drag.i]=v}
+ else{yaw+=(x-drag.x)/R;pitch=Math.max(-1.55,Math.min(1.55,pitch+(y-drag.y)/R))}
+ drag.x=x;drag.y=y;draw()};
+cv.onpointercancel=()=>drag=null;
+cv.onpointerup=e=>{if(!drag)return;const d=drag;drag=null;if(d.moved)return;
+ const [x,y]=at(e),v=unview(x,y);let i=d.i;if(i<0&&!v)return;msg='';
+ const closing=pend.length>2&&i==pend[0];
+ if(!closing&&i>=0&&pend.includes(i))return;
+ if(pend.length&&opposite(pend[pend.length-1],i>=0?P[i]:v)){msg='Those two points are exactly opposite. Pick another.';return draw()}
+ save();
+ if(closing){S.push(pend);pend=[]}else{if(i<0)i=P.push(v)-1;pend.push(i)}
+ draw()};
+$('undo').onclick=()=>{if(hist.length)[P,S,pend]=JSON.parse(hist.pop());msg='';draw()};
+$('clear').onclick=()=>{save();P=[];S=[];pend=[];msg='';draw()};
+function size(){const d=devicePixelRatio||1,narrow=innerWidth<=700;W=cv.clientWidth;H=cv.clientHeight;
+ const left=narrow?0:290,h=narrow?H*.6:H;cx=(W-left)/2;cy=h/2;R=Math.max(40,Math.min(W-left,h)/2-16)*zoom;
+ cv.width=W*d;cv.height=H*d;g.setTransform(d,0,0,d,0,0);draw()}
+const zoomBy=f=>{zoom=Math.max(.3,zoom*f);size()};
+$('zi').onclick=()=>zoomBy(1.2);$('zo').onclick=()=>zoomBy(1/1.2);
+cv.addEventListener('wheel',e=>{e.preventDefault();zoomBy(e.deltaY<0?1.1:1/1.1)},{passive:false});
+function setTheme(t){theme=THEMES[t]?t:'space';document.body.className=theme;
+ document.querySelectorAll('[data-theme-pick]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.themePick==theme));
+ try{localStorage.setItem('theme',theme)}catch(e){}if(W)draw()}
+document.querySelectorAll('[data-theme-pick]').forEach(b=>b.onclick=()=>setTheme(b.dataset.themePick));
+let saved;try{saved=localStorage.getItem('theme')}catch(e){}setTheme(saved);
+new ResizeObserver(size).observe(cv);
+</script>
+</body>
+</html>
